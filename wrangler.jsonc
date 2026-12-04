@@ -16,7 +16,8 @@
   "vars": {
     "APP_URL": "http://localhost:5173",
     "GRAPH_VERSION": "v24.0",
-    "SIGNUPS_OPEN": "false"
+    "SIGNUPS_OPEN": "false",
+    "META_APP_ID": "1164289856571130"
   },
   "observability": { "enabled": true }
 }
