@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { graph, PlatformError } from "./graph";
 import type { PublishCtx, StepResult } from "./meta";
 
-const T = "https://graph.threads.net/v1.0";
+let T = "https://graph.threads.net/v1.0";
 export const threadsRedirect = (env: Env) => `${env.APP_URL.replace(/\/$/, "")}/oauth/threads/callback`;
 
 export function threadsAuthUrl(env: Env, state: string) {
@@ -50,6 +50,7 @@ async function status(c: PublishCtx, container: string) {
 }
 
 export async function publishThreads(c: PublishCtx): Promise<StepResult> {
+  if (c.env.THREADS_GRAPH_BASE) T = `${c.env.THREADS_GRAPH_BASE}/v1.0`;
   const base = `${T}/${c.externalId}`;
   const s = c.state;
   const text = c.caption.length > 500 ? c.caption.slice(0, 497) + "..." : c.caption;
@@ -61,10 +62,16 @@ export async function publishThreads(c: PublishCtx): Promise<StepResult> {
       s.container = (await graph<{ id: string }>("POST", `${base}/threads`, { media_type: "TEXT", text, access_token: c.token })).id;
     } else if (c.kind === "carousel") {
       s.children ??= [];
-      for (const m of c.media.slice(s.children.length)) {
+      for (const m of c.media.slice(s.children.length, s.children.length + 6)) {
         s.children.push((await graph<{ id: string }>("POST", `${base}/threads`, { ...item(m, { is_carousel_item: true }), access_token: c.token })).id);
       }
-      for (const ch of s.children) if ((await status(c, ch)) !== "FINISHED") return { done: false, state: s, retryInMs: 30_000 };
+      if (s.children.length < c.media.length) return { done: false, state: s, retryInMs: 0 };
+      s.ready ??= [];
+      for (const ch of s.children) {
+        if (s.ready.includes(ch)) continue;
+        if ((await status(c, ch)) !== "FINISHED") return { done: false, state: s, retryInMs: 30_000 };
+        s.ready.push(ch);
+      }
       s.container = (await graph<{ id: string }>("POST", `${base}/threads`, { media_type: "CAROUSEL", children: s.children.join(","), text, access_token: c.token })).id;
     } else if (c.kind === "photo" || c.kind === "reel") {
       s.container = (await graph<{ id: string }>("POST", `${base}/threads`, { ...item(c.media[0], { text }), access_token: c.token })).id;

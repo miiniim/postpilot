@@ -40,6 +40,47 @@ const TOOLS: Tool[] = [
     run: (env, ctx, a) => svc.importMediaFromUrl(env, ctx, a.url, a.filename),
   },
   {
+    name: "create_upload_urls",
+    description:
+      "Get one-time upload URLs for local files (valid 6 hours). Upload each with: curl -X PUT -H 'Content-Type: image/jpeg' --data-binary @file.jpg '<upload_url>' " +
+      "(use video/mp4 for MP4, video/quicktime for MOV, image/png for PNG). The returned media_id is usable in create_post / schedule_batch once the upload finishes. Max 100 MB per file.",
+    inputSchema: { type: "object", properties: { files: { type: "array", items: { type: "object", properties: { filename: { type: "string" } } }, description: "One entry per file" } }, required: ["files"] },
+    run: (env, ctx, a) => svc.createUploadUrls(env, ctx, a.files ?? []),
+  },
+  {
+    name: "schedule_batch",
+    description:
+      "Create up to 120 posts for one brand in a single call (e.g. a whole month). Each post: kind, caption, media_ids (or media_urls to import from https), optional scheduled_at, cover_media_id, trial, notes, account_ids. " +
+      "Posts without scheduled_at are placed into the brand's next open slots in order (weekdays 8 AM Pacific by default). All posts go to the approval queue; nothing publishes until approved in the app. Returns per-post results.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        brand_id: str("Brand id"),
+        submit: { type: "boolean", description: "Send to approval queue (default true). false keeps them as drafts." },
+        posts: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: svc.KINDS },
+              caption: { type: "string" },
+              media_ids: { type: "array", items: { type: "string" } },
+              media_urls: { type: "array", items: { type: "string" } },
+              cover_media_id: { type: "string" },
+              account_ids: { type: "array", items: { type: "string" } },
+              scheduled_at: when,
+              trial: { type: "boolean" },
+              notes: { type: "string" },
+            },
+            required: ["kind"],
+          },
+        },
+      },
+      required: ["brand_id", "posts"],
+    },
+    run: (env, ctx, a) => svc.createPostsBulk(env, ctx, a.brand_id, a.posts, { submit: a.submit }),
+  },
+  {
     name: "list_media",
     description: "Recent files in the media library (newest first).",
     inputSchema: { type: "object", properties: { limit: { type: "number" } } },
@@ -161,7 +202,7 @@ async function handleOne(env: Env, ctx: Ctx, msg: any) {
       if (!tool) return rpcError(msg.id, -32602, `Unknown tool ${p.name}`);
       try {
         const out = await tool.run(env, ctx, p.arguments ?? {});
-        return rpcResult(msg.id, { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: Array.isArray(out) ? { items: out } : (out as object) });
+        return rpcResult(msg.id, { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: Array.isArray(out) ? { items: out } : (out as object) ?? {} });
       } catch (e) {
         const message = e instanceof HttpError ? e.message : `Error: ${(e as Error).message}`;
         return rpcResult(msg.id, { content: [{ type: "text", text: message }], isError: true });

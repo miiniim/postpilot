@@ -10,7 +10,7 @@ const FB_SCOPES = [
   "instagram_content_publish",
 ];
 
-const G = (env: Env) => `https://graph.facebook.com/${env.GRAPH_VERSION}`;
+const G = (env: Env) => `${env.META_GRAPH_BASE ?? "https://graph.facebook.com"}/${env.GRAPH_VERSION}`;
 export const metaRedirect = (env: Env) => `${env.APP_URL.replace(/\/$/, "")}/oauth/meta/callback`;
 
 export function metaAuthUrl(env: Env, state: string) {
@@ -93,15 +93,20 @@ export async function publishInstagram(c: PublishCtx): Promise<StepResult> {
   if (!s.container) {
     if (c.kind === "carousel") {
       s.children ??= [];
-      {
-        for (const m of c.media.slice(s.children.length)) {
-          const r = await graph<{ id: string }>("POST", `${base}/media`, isVideo(m)
-            ? { media_type: "VIDEO", video_url: m.url, is_carousel_item: true, access_token: c.token }
-            : { image_url: m.url, is_carousel_item: true, access_token: c.token });
-          s.children.push(r.id);
-        }
+      // A few children per tick keeps each run well under the Workers subrequest cap.
+      for (const m of c.media.slice(s.children.length, s.children.length + 6)) {
+        const r = await graph<{ id: string }>("POST", `${base}/media`, isVideo(m)
+          ? { media_type: "VIDEO", video_url: m.url, is_carousel_item: true, access_token: c.token }
+          : { image_url: m.url, is_carousel_item: true, access_token: c.token });
+        s.children.push(r.id);
       }
-      for (const ch of s.children) if ((await igStatus(c, ch)) !== "FINISHED") return { done: false, state: s, retryInMs: 30_000 };
+      if (s.children.length < c.media.length) return { done: false, state: s, retryInMs: 0 };
+      s.ready ??= [];
+      for (const ch of s.children) {
+        if (s.ready.includes(ch)) continue;
+        if ((await igStatus(c, ch)) !== "FINISHED") return { done: false, state: s, retryInMs: 30_000 };
+        s.ready.push(ch);
+      }
       s.container = (await graph<{ id: string }>("POST", `${base}/media`, { media_type: "CAROUSEL", children: s.children.join(","), caption: c.caption, access_token: c.token })).id;
     } else if (c.kind === "photo") {
       s.container = (await graph<{ id: string }>("POST", `${base}/media`, { image_url: c.media[0].url, caption: c.caption, access_token: c.token })).id;

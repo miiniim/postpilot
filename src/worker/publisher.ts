@@ -25,10 +25,11 @@ export async function runPublisher(env: Env) {
        JOIN posts p ON p.id = t.post_id
        JOIN accounts a ON a.id = t.account_id
       WHERE p.status = 'publishing' AND t.status IN ('queued','processing') AND t.next_attempt_at <= ?
-      LIMIT 40`,
-  ).bind(t).all<any>();
+      LIMIT ?`,
+  ).bind(t, Number(env.TARGETS_PER_TICK ?? 6)).all<any>();
 
-  await Promise.all(results.map((row) => runTarget(env, row).catch((e) => console.error("target crashed", row.id, e))));
+  // Sequential on purpose: keeps us under the per-invocation subrequest cap on the free plan.
+  for (const row of results) await runTarget(env, row).catch((e) => console.error("target crashed", row.id, e));
 
   // 3. Close out posts whose targets are all finished.
   const { results: open_ } = await env.DB.prepare(

@@ -5,6 +5,11 @@ export interface Env {
   APP_URL: string;
   GRAPH_VERSION: string;
   SIGNUPS_OPEN: string;
+  /** Targets worked per cron tick. 6 fits the free plan; raise on Workers Paid. */
+  TARGETS_PER_TICK?: string;
+  /** Test-only overrides so the publisher can run against a mock API. */
+  META_GRAPH_BASE?: string;
+  THREADS_GRAPH_BASE?: string;
   ENC_KEY: string;
   META_APP_ID: string;
   META_APP_SECRET: string;

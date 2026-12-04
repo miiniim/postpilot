@@ -89,6 +89,7 @@ api.get("/posts/:id", async (c) => c.json(await svc.getPost(c.env, c.get("ctx"),
 api.patch("/posts/:id", async (c) => c.json(await svc.updatePost(c.env, c.get("ctx"), c.req.param("id"), await c.req.json())));
 api.delete("/posts/:id", async (c) => { await svc.deletePost(c.env, c.get("ctx"), c.req.param("id")); return c.json({ ok: true }); });
 api.post("/posts/:id/submit", async (c) => c.json(await svc.submitPost(c.env, c.get("ctx"), c.req.param("id"))));
+api.post("/posts/approve-bulk", async (c) => { const { ids } = await c.req.json<{ ids: string[] }>(); return c.json(await svc.approveBulk(c.env, c.get("ctx"), ids ?? [])); });
 api.post("/posts/:id/approve", async (c) => c.json(await svc.approvePost(c.env, c.get("ctx"), c.req.param("id"))));
 api.post("/posts/:id/unapprove", async (c) => c.json(await svc.unapprovePost(c.env, c.get("ctx"), c.req.param("id"))));
 
@@ -181,6 +182,12 @@ app.get("/m/:key", async (c) => {
   }
   h.set("content-length", String(obj.size));
   return new Response((obj as R2ObjectBody).body, { headers: h });
+});
+
+// Signed one-time upload URL (handed out by the MCP create_upload_urls tool).
+app.put("/u/:token", async (c) => {
+  const mime = (c.req.header("content-type") ?? "").split(";")[0];
+  return c.json(await svc.acceptSignedUpload(c.env, c.req.param("token"), c.req.raw.body, mime, Number(c.req.header("content-length") ?? 0), c.req.query("name")));
 });
 
 // ---------- MCP ----------

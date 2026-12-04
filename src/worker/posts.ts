@@ -160,6 +160,17 @@ async function hydrate(env: Env, posts: any[]) {
   }));
 }
 
+function checkShape(kind: Kind, mimes: string[]) {
+  if (!KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${KINDS.join(", ")}`);
+  const n = mimes.length;
+  const videos = mimes.filter((m) => m.startsWith("video/")).length;
+  if (kind === "text" && n) throw new HttpError(400, "Text posts have no media");
+  if (kind === "photo" && (n !== 1 || videos)) throw new HttpError(400, "A photo post needs exactly 1 image");
+  if (kind === "carousel" && (n < 2 || n > 20)) throw new HttpError(400, "A carousel needs 2 to 20 items");
+  if (kind === "reel" && (n !== 1 || videos !== 1)) throw new HttpError(400, "A reel needs exactly 1 video");
+  if (kind === "story" && n !== 1) throw new HttpError(400, "A story needs exactly 1 image or video");
+}
+
 async function validate(env: Env, ctx: Ctx, kind: Kind, mediaIds: string[], accountIds: string[]) {
   if (!KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${KINDS.join(", ")}`);
   let mimes: string[] = [];
@@ -169,12 +180,7 @@ async function validate(env: Env, ctx: Ctx, kind: Kind, mediaIds: string[], acco
     const byId = new Map(results.map((r) => [r.id, r.mime]));
     mimes = mediaIds.map((m) => byId.get(m)!);
   }
-  const videos = mimes.filter((m) => m.startsWith("video/")).length;
-  if (kind === "text" && mediaIds.length) throw new HttpError(400, "Text posts have no media");
-  if (kind === "photo" && (mediaIds.length !== 1 || videos)) throw new HttpError(400, "A photo post needs exactly 1 image");
-  if (kind === "carousel" && (mediaIds.length < 2 || mediaIds.length > 20)) throw new HttpError(400, "A carousel needs 2 to 20 items");
-  if (kind === "reel" && (mediaIds.length !== 1 || videos !== 1)) throw new HttpError(400, "A reel needs exactly 1 video");
-  if (kind === "story" && mediaIds.length !== 1) throw new HttpError(400, "A story needs exactly 1 image or video");
+  checkShape(kind, mimes);
 
   if (accountIds.length) {
     const { results } = await env.DB.prepare(`SELECT id, platform, name FROM accounts WHERE workspace_id = ? AND id IN (${accountIds.map(() => "?").join(",")})`).bind(ctx.workspaceId, ...accountIds).all<{ id: string; platform: Platform; name: string }>();
@@ -299,4 +305,137 @@ export async function nextSlots(env: Env, ctx: Ctx, brandId: string, count = 7) 
     }
   }
   return out;
+}
+
+// ---------- bulk (a month+ at a time) ----------
+
+export interface BulkItem extends Omit<PostInput, "brand_id"> {
+  media_urls?: string[];
+}
+
+/**
+ * Create many posts in one call. Items without scheduled_at get the brand's next open slots, in order.
+ * Each item is independent: one bad item doesn't stop the rest.
+ */
+export async function createPostsBulk(env: Env, ctx: Ctx, brandId: string, items: BulkItem[], opts: { submit?: boolean } = {}) {
+  // Written to use a handful of DB round trips no matter how many posts (Workers cap queries per request).
+  if (!Array.isArray(items) || !items.length) throw new HttpError(400, "posts must be a non-empty array");
+  if (items.length > 120) throw new HttpError(400, "Max 120 posts per call");
+  await brandOr404(env, ctx, brandId);
+  const urlCount = items.reduce((n, i) => n + (i.media_urls?.length ?? 0), 0);
+  if (urlCount > 30) throw new HttpError(400, "Too many media_urls in one call (max 30). Use create_upload_urls for big batches.");
+
+  const needSlots = items.filter((i) => !i.scheduled_at).length;
+  const slots = needSlots ? await nextSlots(env, ctx, brandId, needSlots) : [];
+  const { results: accts } = await env.DB.prepare("SELECT id, platform, name, brand_id FROM accounts WHERE workspace_id = ?").bind(ctx.workspaceId).all<{ id: string; platform: Platform; name: string; brand_id: string | null }>();
+
+  // Import any URLs first.
+  const imported = new Map<string, string>();
+  for (const it of items) for (const u of it.media_urls ?? []) {
+    if (!imported.has(u)) {
+      try { imported.set(u, (await importMediaFromUrl(env, ctx, u)).id); } catch (e) { imported.set(u, `ERR:${(e as Error).message}`); }
+    }
+  }
+
+  const allMedia = [...new Set(items.flatMap((i) => [...(i.media_ids ?? []), ...(i.cover_media_id ? [i.cover_media_id] : [])]))];
+  const mimeOf = new Map<string, string>();
+  for (let i = 0; i < allMedia.length; i += 90) {
+    const chunk = allMedia.slice(i, i + 90);
+    const { results } = await env.DB.prepare(`SELECT id, mime FROM media WHERE workspace_id = ? AND id IN (${chunk.map(() => "?").join(",")})`).bind(ctx.workspaceId, ...chunk).all<{ id: string; mime: string }>();
+    for (const r of results) mimeOf.set(r.id, r.mime);
+  }
+  for (const [, v] of imported) if (!v.startsWith("ERR:")) mimeOf.set(v, "");
+  // Fill mimes for freshly imported media.
+  const fresh = [...imported.values()].filter((v) => !v.startsWith("ERR:"));
+  if (fresh.length) {
+    const { results } = await env.DB.prepare(`SELECT id, mime FROM media WHERE id IN (${fresh.map(() => "?").join(",")})`).bind(...fresh).all<{ id: string; mime: string }>();
+    for (const r of results) mimeOf.set(r.id, r.mime);
+  }
+
+  const t = now();
+  const status = opts.submit === false ? "draft" : "pending";
+  const stmts: D1PreparedStatement[] = [];
+  const results: { index: number; ok: boolean; post_id?: string; scheduled_at?: string | null; error?: string }[] = [];
+  let slot = 0;
+  items.forEach((it, index) => {
+    try {
+      const mediaIds = [...(it.media_ids ?? [])];
+      for (const u of it.media_urls ?? []) {
+        const v = imported.get(u)!;
+        if (v.startsWith("ERR:")) throw new HttpError(400, v.slice(4));
+        mediaIds.push(v);
+      }
+      for (const m of mediaIds) if (!mimeOf.has(m)) throw new HttpError(400, `Media ${m} not found (upload it first)`);
+      if (it.cover_media_id && !mimeOf.has(it.cover_media_id)) throw new HttpError(400, `Cover ${it.cover_media_id} not found`);
+      checkShape(it.kind, mediaIds.map((m) => mimeOf.get(m)!));
+      const targets = (it.account_ids ? accts.filter((a) => it.account_ids!.includes(a.id)) : accts.filter((a) => a.brand_id === brandId && SUPPORTS[a.platform].includes(it.kind)));
+      if (it.account_ids && targets.length !== new Set(it.account_ids).size) throw new HttpError(400, "Some account ids were not found");
+      for (const a of targets) if (!SUPPORTS[a.platform].includes(it.kind)) throw new HttpError(400, `${a.platform} (${a.name}) can't publish a ${it.kind}`);
+      const at = it.scheduled_at ? toMs(it.scheduled_at) : slots[slot++]?.at ?? null;
+      const pid = id();
+      stmts.push(env.DB.prepare("INSERT INTO posts (id, workspace_id, brand_id, kind, caption, status, scheduled_at, notes, source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,'mcp',?,?)")
+        .bind(pid, ctx.workspaceId, brandId, it.kind, it.caption ?? "", status, at, it.notes ?? null, t, t));
+      mediaIds.forEach((m, i) => stmts.push(env.DB.prepare("INSERT INTO post_media (post_id, media_id, position, role) VALUES (?,?,?,'item')").bind(pid, m, i)));
+      if (it.cover_media_id) stmts.push(env.DB.prepare("INSERT INTO post_media (post_id, media_id, position, role) VALUES (?,?,0,'cover')").bind(pid, it.cover_media_id));
+      for (const a of targets) stmts.push(env.DB.prepare("INSERT INTO post_targets (id, post_id, account_id, options) VALUES (?,?,?,?)").bind(id(), pid, a.id, JSON.stringify(targetOptions(a.platform, it))));
+      results.push({ index, ok: true, post_id: pid, scheduled_at: at ? new Date(at).toISOString() : null });
+    } catch (e) {
+      results.push({ index, ok: false, error: (e as Error).message });
+    }
+  });
+  for (let i = 0; i < stmts.length; i += 400) await env.DB.batch(stmts.slice(i, i + 400));
+  return { created: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, status, results };
+}
+
+export async function approveBulk(env: Env, ctx: Ctx, ids: string[]) {
+  if (ctx.via !== "session") throw new HttpError(403, "Only a person signed in to the app can approve posts");
+  const list = ids.slice(0, 90);
+  if (!list.length) return { approved: 0 };
+  const ph = list.map(() => "?").join(",");
+  const t = now();
+  // Same rules as approvePost: has a time, has at least one account, not already approved/published.
+  const [upd] = await env.DB.batch([
+    env.DB.prepare(`UPDATE posts SET status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?
+      WHERE workspace_id = ? AND id IN (${ph}) AND status IN ('draft','pending') AND scheduled_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id = posts.id)`).bind(t, ctx.userId, t, ctx.workspaceId, ...list),
+    env.DB.prepare(`UPDATE post_targets SET status = 'queued', error = NULL, attempts = 0, next_attempt_at = 0, state = '{}'
+      WHERE post_id IN (SELECT id FROM posts WHERE workspace_id = ? AND id IN (${ph}) AND status = 'approved' AND approved_at = ?) AND status != 'published'`).bind(ctx.workspaceId, ...list, t),
+  ]);
+  return { approved: upd.meta.changes ?? 0 };
+}
+
+// ---------- signed upload URLs (so Claude can PUT local files with curl) ----------
+
+async function hmac(key: string, msg: string) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(msg));
+  return [...new Uint8Array(sig)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function createUploadUrls(env: Env, ctx: Ctx, files: { filename?: string }[]) {
+  if (!files.length || files.length > 200) throw new HttpError(400, "Ask for 1 to 200 upload URLs at a time");
+  const exp = now() + 6 * 3_600_000;
+  const base = env.APP_URL.replace(/\/$/, "");
+  return Promise.all(files.map(async (f) => {
+    const mid = id();
+    const sig = await hmac(env.ENC_KEY, `${mid}.${ctx.workspaceId}.${exp}`);
+    const name = f.filename ? `?name=${encodeURIComponent(f.filename)}` : "";
+    return { media_id: mid, filename: f.filename ?? null, upload_url: `${base}/u/${mid}.${ctx.workspaceId}.${exp}.${sig}${name}` };
+  }));
+}
+
+/** PUT /u/<media>.<ws>.<exp>.<sig> with the file as the body and its Content-Type. */
+export async function acceptSignedUpload(env: Env, token: string, body: ReadableStream | null, mime: string, size: number, filename?: string) {
+  const [mid, ws, exp, sig] = token.split(".");
+  if (!mid || !ws || !exp || !sig || Number(exp) < now()) throw new HttpError(403, "Upload link expired");
+  if ((await hmac(env.ENC_KEY, `${mid}.${ws}.${exp}`)) !== sig) throw new HttpError(403, "Bad upload link");
+  if (await env.DB.prepare("SELECT 1 FROM media WHERE id = ?").bind(mid).first()) throw new HttpError(409, "This upload link was already used");
+  if (!body || !size) throw new HttpError(411, "Content-Length required");
+  const ext = EXT[mime];
+  if (!ext) throw new HttpError(415, `Unsupported file type ${mime}. Send Content-Type image/jpeg, image/png, video/mp4 or video/quicktime.`);
+  const key = `${id(24)}.${ext}`;
+  await env.MEDIA.put(key, body, { httpMetadata: { contentType: mime, cacheControl: "public, max-age=31536000, immutable" } });
+  await env.DB.prepare("INSERT INTO media (id, workspace_id, r2_key, mime, size, filename, created_at) VALUES (?,?,?,?,?,?,?)")
+    .bind(mid, ws, key, mime, size, filename ?? null, now()).run();
+  return { media_id: mid, url: mediaUrl(env, key), mime, size };
 }
