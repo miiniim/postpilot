@@ -18,7 +18,9 @@ export function metaAuthUrl(env: Env, state: string) {
   u.searchParams.set("client_id", env.META_APP_ID);
   u.searchParams.set("redirect_uri", metaRedirect(env));
   u.searchParams.set("state", state);
-  u.searchParams.set("scope", FB_SCOPES.join(","));
+  // Facebook Login for Business apps pick permissions from a login configuration.
+  if (env.META_CONFIG_ID) u.searchParams.set("config_id", env.META_CONFIG_ID);
+  else u.searchParams.set("scope", FB_SCOPES.join(","));
   u.searchParams.set("response_type", "code");
   return u.toString();
 }

@@ -27,7 +27,9 @@
     "APP_URL": "https://drippfeed.com",
     "GRAPH_VERSION": "v24.0",
     "SIGNUPS_OPEN": "false",
-    "META_APP_ID": "1164289856571130"
+    "META_APP_ID": "1164289856571130",
+    "META_CONFIG_ID": "1486872400068893",
+    "THREADS_APP_ID": "1179406157969878"
   },
   "observability": { "enabled": true }
 }

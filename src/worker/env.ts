@@ -14,6 +14,7 @@ export interface Env {
   THREADS_GRAPH_BASE?: string;
   ENC_KEY: string;
   META_APP_ID: string;
+  META_CONFIG_ID?: string;
   META_APP_SECRET: string;
   THREADS_APP_ID?: string;
   THREADS_APP_SECRET?: string;
