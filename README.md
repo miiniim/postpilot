@@ -45,7 +45,7 @@ Connect with the URL from *Claude & settings* in the app: `https://<app>/mcp/<to
 
 ## Limits on the free plan
 
-Workers Free allows 50 external subrequests and 50 D1 queries per invocation, so the publisher works 6 targets per minute (`TARGETS_PER_TICK`) and creates carousel children 6 at a time. For the paid SaaS, move to Workers Paid ($5/mo) and raise `TARGETS_PER_TICK`.
+Publishing runs through Cloudflare Queues: the cron (every minute) leases due targets and enqueues one job per target, so posts publish in parallel and one slow account never blocks another. Lost jobs are re-dispatched when their lease expires; before any publish call the step is recorded, and a retry first checks whether the platform already published it, so a lost response never double-posts. Without a queue binding the cron publishes inline (TARGETS_PER_TICK at a time).
 
 ## Roadmap
 

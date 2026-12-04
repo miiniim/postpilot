@@ -66,6 +66,8 @@ export interface PublishCtx {
   coverUrl?: string;
   options: { trial?: boolean; share_to_feed?: boolean };
   state: Record<string, any>;
+  /** Save state now (before a call that makes something public). */
+  persist?: () => Promise<void>;
 }
 
 export type StepResult =
@@ -133,6 +135,14 @@ export async function publishInstagram(c: PublishCtx): Promise<StepResult> {
   const st = await igStatus(c, s.container);
   if (st === "IN_PROGRESS") return { done: false, state: s, retryInMs: c.kind === "reel" ? 30_000 : 10_000 };
 
+  // A previous attempt may have published and lost the response. Don't post twice.
+  if (st === "PUBLISHED" || s.publish_at) {
+    const found = await findRecentIg(c, s.publish_at ?? Date.now() - 3_600_000);
+    if (found) return { done: true, remote_id: found.id, permalink: found.permalink };
+    if (st === "PUBLISHED") throw new PlatformError("Instagram says this was published but it couldn't be found", false);
+  }
+  s.publish_at = Date.now();
+  await c.persist?.();
   const pub = await graph<{ id: string }>("POST", `${base}/media_publish`, { creation_id: s.container, access_token: c.token });
   let permalink: string | undefined;
   try {
@@ -141,15 +151,53 @@ export async function publishInstagram(c: PublishCtx): Promise<StepResult> {
   return { done: true, remote_id: pub.id, permalink };
 }
 
+async function findRecentIg(c: PublishCtx, since: number) {
+  try {
+    const r = await graph<{ data: { id: string; permalink?: string; timestamp: string; caption?: string }[] }>("GET", `${G(c.env)}/${c.externalId}/media`, {
+      fields: "id,permalink,timestamp,caption", limit: 10, access_token: c.token,
+    });
+    return r.data?.find((m) => Date.parse(m.timestamp) >= since - 120_000 && (m.caption ?? "") === c.caption) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function findRecentFb(c: PublishCtx, since: number) {
+  try {
+    const r = await graph<{ data: { id: string; permalink_url?: string; created_time: string; message?: string }[] }>("GET", `${G(c.env)}/${c.externalId}/published_posts`, {
+      fields: "id,permalink_url,created_time,message", limit: 10, access_token: c.token,
+    });
+    return r.data?.find((p) => Date.parse(p.created_time) >= since - 120_000 && (p.message ?? "") === c.caption) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------- Facebook Page ----------------
 
 export async function publishFacebook(c: PublishCtx): Promise<StepResult> {
   const base = `${G(c.env)}/${c.externalId}`;
+  const s = c.state;
   let postId: string;
 
+  // A previous attempt may have posted and lost the response. Don't post twice.
+  if (s.post_at && c.kind !== "reel") {
+    const found = await findRecentFb(c, s.post_at);
+    if (found) return { done: true, remote_id: found.id, permalink: found.permalink_url };
+  }
+  if (c.kind === "reel" && s.reel_finish_at && s.video_id) {
+    try {
+      const v = await graph<{ status?: { video_status?: string } }>("GET", `${G(c.env)}/${s.video_id}`, { fields: "status", access_token: c.token });
+      if (v.status?.video_status && v.status.video_status !== "error") return { done: true, remote_id: s.video_id, permalink: `https://www.facebook.com/reel/${s.video_id}` };
+    } catch { /* fall through and retry */ }
+  }
+  const markPosting = async () => { s.post_at = Date.now(); await c.persist?.(); };
+
   if (c.kind === "text") {
+    await markPosting();
     postId = (await graph<{ id: string }>("POST", `${base}/feed`, { message: c.caption, access_token: c.token })).id;
   } else if (c.kind === "photo") {
+    await markPosting();
     const r = await graph<{ id: string; post_id?: string }>("POST", `${base}/photos`, { url: c.media[0].url, message: c.caption, access_token: c.token });
     postId = r.post_id ?? r.id;
   } else if (c.kind === "carousel") {
@@ -162,12 +210,23 @@ export async function publishFacebook(c: PublishCtx): Promise<StepResult> {
     }
     const params: Record<string, string> = { message: c.caption, access_token: c.token };
     s.photos.forEach((p: string, i: number) => (params[`attached_media[${i}]`] = JSON.stringify({ media_fbid: p })));
+    await markPosting();
     postId = (await graph<{ id: string }>("POST", `${base}/feed`, params)).id;
   } else if (c.kind === "reel") {
-    const start = await graph<{ video_id: string; upload_url: string }>("POST", `${base}/video_reels`, { upload_phase: "start", access_token: c.token });
-    await graph("POST", start.upload_url, {}, { Authorization: `OAuth ${c.token}`, file_url: c.media[0].url });
-    await graph("POST", `${base}/video_reels`, { upload_phase: "finish", video_id: start.video_id, video_state: "PUBLISHED", description: c.caption, access_token: c.token });
-    return { done: true, remote_id: start.video_id, permalink: `https://www.facebook.com/reel/${start.video_id}` };
+    if (!s.video_id) {
+      const start = await graph<{ video_id: string; upload_url: string }>("POST", `${base}/video_reels`, { upload_phase: "start", access_token: c.token });
+      s.video_id = start.video_id;
+      s.upload_url = start.upload_url;
+      await c.persist?.();
+    }
+    if (!s.uploaded) {
+      await graph("POST", s.upload_url, {}, { Authorization: `OAuth ${c.token}`, file_url: c.media[0].url });
+      s.uploaded = true;
+    }
+    s.reel_finish_at = Date.now();
+    await c.persist?.();
+    await graph("POST", `${base}/video_reels`, { upload_phase: "finish", video_id: s.video_id, video_state: "PUBLISHED", description: c.caption, access_token: c.token });
+    return { done: true, remote_id: s.video_id, permalink: `https://www.facebook.com/reel/${s.video_id}` };
   } else {
     throw new PlatformError(`Facebook Pages don't support ${c.kind} here yet`, false);
   }

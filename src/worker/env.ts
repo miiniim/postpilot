@@ -2,6 +2,8 @@ export interface Env {
   DB: D1Database;
   MEDIA: R2Bucket;
   ASSETS: Fetcher;
+  /** One message per post target. Optional: without it the cron publishes inline. */
+  PUBLISH_QUEUE?: Queue<{ target_id: string; lease: number }>;
   APP_URL: string;
   GRAPH_VERSION: string;
   SIGNUPS_OPEN: string;

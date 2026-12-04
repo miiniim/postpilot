@@ -6,49 +6,81 @@ import { PlatformError } from "./platforms/graph";
 import { publishFacebook, publishInstagram, type PublishCtx, type StepResult } from "./platforms/meta";
 import { publishThreads, threadsRefresh } from "./platforms/threads";
 
-const MAX_ATTEMPTS = 5;
-const MAX_POLLS = 80; // ~40 minutes of waiting on video processing
-const LEASE_MS = 4 * 60_000;
+const MAX_ATTEMPTS = 6;
+const MAX_POLLS = 80; // ~40+ minutes of waiting on video processing
+const LEASE_MS = 10 * 60_000;
 
-/** Runs every minute from the cron trigger. */
+export interface PublishJob { target_id: string; lease: number }
+
+/**
+ * Dispatcher. Runs every minute from the cron trigger and is the single source of truth:
+ * - moves approved, due posts to "publishing"
+ * - hands every ready target to the queue as its own job (parallel, isolated per post)
+ * - anything whose job got lost is picked up again once its lease expires
+ * Without a queue binding (local dev) it runs the jobs inline.
+ */
 export async function runPublisher(env: Env) {
   const t = now();
-  // 1. Move approved posts that are due into "publishing". Only approved posts ever get here.
+  // Only approved posts ever get here.
   await env.DB.prepare("UPDATE posts SET status = 'publishing', updated_at = ? WHERE status = 'approved' AND scheduled_at IS NOT NULL AND scheduled_at <= ?").bind(t, t).run();
 
-  // 2. Work on every target that is ready.
+  // Ready targets, oldest first. Lease them in the same statement so overlapping runs never dispatch twice.
+  const lease = t + LEASE_MS;
   const { results } = await env.DB.prepare(
-    `SELECT t.id, t.post_id, t.options, t.state, t.attempts, t.status AS tstatus,
-            p.kind, p.caption,
+    `UPDATE post_targets SET next_attempt_at = ?
+      WHERE id IN (
+        SELECT t.id FROM post_targets t JOIN posts p ON p.id = t.post_id
+         WHERE p.status = 'publishing' AND t.status IN ('queued','processing') AND t.next_attempt_at <= ?
+         ORDER BY p.scheduled_at LIMIT ?)
+      RETURNING id`,
+  ).bind(lease, t, env.PUBLISH_QUEUE ? 500 : Number(env.TARGETS_PER_TICK ?? 6)).all<{ id: string }>();
+
+  const jobs: PublishJob[] = results.map((r) => ({ target_id: r.id, lease }));
+  if (env.PUBLISH_QUEUE) {
+    for (let i = 0; i < jobs.length; i += 100) await env.PUBLISH_QUEUE.sendBatch(jobs.slice(i, i + 100).map((body) => ({ body })));
+  } else {
+    for (const j of jobs) await runJob(env, j).catch((e) => console.error("job crashed", j.target_id, e));
+  }
+
+  // Close out posts whose targets are all finished.
+  const { results: done } = await env.DB.prepare(
+    "SELECT p.id FROM posts p WHERE p.status = 'publishing' AND NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id = p.id AND t.status IN ('queued','processing')) LIMIT 100",
+  ).all<{ id: string }>();
+  for (const p of done) await finalize(env, p.id);
+}
+
+/** Queue consumer: one job per message. Never throws for platform errors; those are recorded on the target. */
+export async function consumeBatch(batch: MessageBatch<PublishJob>, env: Env) {
+  await Promise.all(batch.messages.map(async (m) => {
+    try {
+      await runJob(env, m.body);
+      m.ack();
+    } catch (e) {
+      console.error("job crashed", m.body.target_id, e);
+      m.retry({ delaySeconds: 30 }); // infra hiccup (DB etc). Lease expiry is the backstop.
+    }
+  }));
+}
+
+export async function runJob(env: Env, job: PublishJob) {
+  const row = await env.DB.prepare(
+    `SELECT t.id, t.post_id, t.options, t.state, t.attempts, t.status AS tstatus, t.next_attempt_at,
+            p.kind, p.caption, p.status AS pstatus,
             a.id AS account_id, a.platform, a.external_id, a.token_enc
        FROM post_targets t
        JOIN posts p ON p.id = t.post_id
        JOIN accounts a ON a.id = t.account_id
-      WHERE p.status = 'publishing' AND t.status IN ('queued','processing') AND t.next_attempt_at <= ?
-      LIMIT ?`,
-  ).bind(t, Number(env.TARGETS_PER_TICK ?? 6)).all<any>();
-
-  // Sequential on purpose: keeps us under the per-invocation subrequest cap on the free plan.
-  for (const row of results) await runTarget(env, row).catch((e) => console.error("target crashed", row.id, e));
-
-  // 3. Close out posts whose targets are all finished.
-  const { results: open_ } = await env.DB.prepare(
-    "SELECT p.id FROM posts p WHERE p.status = 'publishing' AND NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id = p.id AND t.status IN ('queued','processing')) LIMIT 100",
-  ).all<{ id: string }>();
-  for (const p of open_) await finalize(env, p.id);
-}
-
-async function runTarget(env: Env, row: any) {
-  const t = now();
-  // Lease the row so overlapping cron runs never double-post.
-  const lease = await env.DB.prepare("UPDATE post_targets SET next_attempt_at = ? WHERE id = ? AND next_attempt_at <= ? AND status IN ('queued','processing')").bind(t + LEASE_MS, row.id, t).run();
-  if (!lease.meta.changes) return;
+      WHERE t.id = ?`,
+  ).bind(job.target_id).first<any>();
+  // Stale or duplicate job: someone else holds the lease, or it's already finished.
+  if (!row || row.next_attempt_at !== job.lease || row.pstatus !== "publishing" || !["queued", "processing"].includes(row.tstatus)) return;
 
   const { results: media } = await env.DB.prepare(
     "SELECT m.r2_key, m.mime, pm.role FROM post_media pm JOIN media m ON m.id = pm.media_id WHERE pm.post_id = ? ORDER BY pm.position",
   ).bind(row.post_id).all<{ r2_key: string; mime: string; role: string }>();
 
   const state = parseJSON<Record<string, any>>(row.state, {});
+  const cover = media.find((m) => m.role === "cover");
   const ctx: PublishCtx = {
     env,
     token: await open(env.ENC_KEY, row.token_enc),
@@ -56,9 +88,11 @@ async function runTarget(env: Env, row: any) {
     kind: row.kind,
     caption: row.caption,
     media: media.filter((m) => m.role === "item").map((m) => ({ url: mediaUrl(env, m.r2_key), mime: m.mime })),
-    coverUrl: media.find((m) => m.role === "cover") ? mediaUrl(env, media.find((m) => m.role === "cover")!.r2_key) : undefined,
+    coverUrl: cover ? mediaUrl(env, cover.r2_key) : undefined,
     options: parseJSON(row.options, {}),
     state,
+    // Save progress before any call that makes something public, so a retry can tell it already happened.
+    persist: async () => { await env.DB.prepare("UPDATE post_targets SET state = ? WHERE id = ?").bind(JSON.stringify(state), row.id).run(); },
   };
 
   let result: StepResult;

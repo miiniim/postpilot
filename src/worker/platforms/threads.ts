@@ -79,7 +79,19 @@ export async function publishThreads(c: PublishCtx): Promise<StepResult> {
       throw new PlatformError(`Threads doesn't support ${c.kind}`, false);
     }
   }
-  if ((await status(c, s.container)) === "IN_PROGRESS") return { done: false, state: s, retryInMs: 30_000 };
+  const st = await status(c, s.container);
+  if (st === "IN_PROGRESS") return { done: false, state: s, retryInMs: 30_000 };
+  // A previous attempt may have published and lost the response. Don't post twice.
+  if (st === "PUBLISHED" || s.publish_at) {
+    try {
+      const r = await graph<{ data: { id: string; permalink?: string; timestamp: string; text?: string }[] }>("GET", `${base}/threads`, { fields: "id,permalink,timestamp,text", limit: 10, access_token: c.token });
+      const found = r.data?.find((m) => Date.parse(m.timestamp) >= (s.publish_at ?? Date.now() - 3_600_000) - 120_000 && (m.text ?? "") === text);
+      if (found) return { done: true, remote_id: found.id, permalink: found.permalink };
+    } catch { /* fall through */ }
+    if (st === "PUBLISHED") throw new PlatformError("Threads says this was published but it couldn't be found", false);
+  }
+  s.publish_at = Date.now();
+  await c.persist?.();
   const pub = await graph<{ id: string }>("POST", `${base}/threads_publish`, { creation_id: s.container, access_token: c.token });
   let permalink: string | undefined;
   try {

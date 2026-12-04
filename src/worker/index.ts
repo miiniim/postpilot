@@ -4,7 +4,7 @@ import { createApiToken, endSession, login, requireAuth, resolve, signup, startS
 import { seal } from "./crypto";
 import { handleMcp } from "./mcp";
 import * as svc from "./posts";
-import { refreshTokens, runPublisher } from "./publisher";
+import { consumeBatch, refreshTokens, runPublisher, type PublishJob } from "./publisher";
 import { metaAuthUrl, metaExchange } from "./platforms/meta";
 import { threadsAuthUrl, threadsExchange } from "./platforms/threads";
 import { legalPage, parseSignedRequest } from "./legal";
@@ -222,4 +222,7 @@ export default {
     const d = new Date(event.scheduledTime);
     if (d.getUTCHours() === 11 && d.getUTCMinutes() === 0) ctx.waitUntil(refreshTokens(env));
   },
-} satisfies ExportedHandler<Env>;
+  async queue(batch: MessageBatch<PublishJob>, env: Env) {
+    await consumeBatch(batch, env);
+  },
+} satisfies ExportedHandler<Env, PublishJob>;

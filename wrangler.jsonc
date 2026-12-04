@@ -12,6 +12,16 @@
     { "binding": "DB", "database_name": "drippfeed", "database_id": "bddbe78e-17ab-4f75-8b5e-f242a53197fd", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "drippfeed-media" }],
+  "queues": {
+    "producers": [{ "binding": "PUBLISH_QUEUE", "queue": "drippfeed-publish" }],
+    "consumers": [{
+      "queue": "drippfeed-publish",
+      "max_batch_size": 1,
+      "max_batch_timeout": 1,
+      "max_retries": 5,
+      "dead_letter_queue": "drippfeed-publish-dlq"
+    }]
+  },
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "APP_URL": "https://drippfeed.com",
