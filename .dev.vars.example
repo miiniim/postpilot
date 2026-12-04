@@ -1,0 +1,8 @@
+# 32 random bytes, base64. Generate: openssl rand -base64 32
+ENC_KEY=
+# From developers.facebook.com > your app > App settings > Basic
+META_APP_ID=
+META_APP_SECRET=
+# From your app > Use cases > Threads API (Threads has its own app id/secret)
+THREADS_APP_ID=
+THREADS_APP_SECRET=

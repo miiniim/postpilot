@@ -1,0 +1,21 @@
+export interface Env {
+  DB: D1Database;
+  MEDIA: R2Bucket;
+  ASSETS: Fetcher;
+  APP_URL: string;
+  GRAPH_VERSION: string;
+  SIGNUPS_OPEN: string;
+  ENC_KEY: string;
+  META_APP_ID: string;
+  META_APP_SECRET: string;
+  THREADS_APP_ID?: string;
+  THREADS_APP_SECRET?: string;
+}
+
+export interface Ctx {
+  userId: string;
+  workspaceId: string;
+  via: "session" | "token";
+}
+
+export type HonoEnv = { Bindings: Env; Variables: { ctx: Ctx } };
