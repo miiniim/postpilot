@@ -1,6 +1,6 @@
 /**
  * Stateless MCP server over Streamable HTTP (JSON responses, no SSE needed).
- * Auth: API token as `Authorization: Bearer pp_...` or in the path `/mcp/pp_...`
+ * Auth: API token as `Authorization: Bearer df_...` or in the path `/mcp/df_...`
  * (the path form works with connectors that only take a URL).
  *
  * Claude can draft, edit, schedule and submit posts for approval.
@@ -190,8 +190,8 @@ async function handleOne(env: Env, ctx: Ctx, msg: any) {
       return rpcResult(msg.id, {
         protocolVersion: VERSIONS.includes(p.protocolVersion) ? p.protocolVersion : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "postpilot", version: "0.1.0" },
-        instructions: "PostPilot schedules social posts. Call list_brands first. Posts you create land in the approval queue; a person approves them in the app before anything publishes.",
+        serverInfo: { name: "drippfeed", version: "0.1.0" },
+        instructions: "Drippfeed schedules social posts. Call list_brands first. Posts you create land in the approval queue; a person approves them in the app before anything publishes.",
       });
     case "ping":
       return rpcResult(msg.id, {});

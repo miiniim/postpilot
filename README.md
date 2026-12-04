@@ -1,4 +1,4 @@
-# PostPilot
+# Drippfeed
 
 Fast social post scheduler with a built-in MCP server, so Claude can draft and schedule weeks of content and a person approves every post before it publishes.
 
@@ -30,7 +30,7 @@ npm run db:migrate:local
 npm run dev                       # http://localhost:5173
 ```
 
-Trigger the publisher locally: `curl -X POST 'http://localhost:5173/cdn-cgi/local/explorer/api/local/scheduled?worker=postpilot' -H 'content-type: application/json' -d '{"cron":"* * * * *"}'`.
+Trigger the publisher locally: `curl -X POST 'http://localhost:5173/cdn-cgi/local/explorer/api/local/scheduled?worker=drippfeed' -H 'content-type: application/json' -d '{"cron":"* * * * *"}'`.
 To publish against the mock API, run `python3 test/mock_graph.py 8788` and add `META_GRAPH_BASE=http://localhost:8788` and `THREADS_GRAPH_BASE=http://localhost:8788` to `.dev.vars`.
 
 ## Deploy
@@ -50,3 +50,7 @@ Workers Free allows 50 external subrequests and 50 D1 queries per invocation, so
 ## Roadmap
 
 YouTube, Bluesky, then TikTok / LinkedIn / Pinterest / Google Business Profile (need app review). X as a paid add-on. Billing through a merchant of record (Lemon Squeezy or Paddle). OAuth for the MCP server so it can be added in claude.ai without a token in the URL.
+
+## Domain
+
+Production domain: **drippfeed.com**. Add it in Cloudflare (Workers → drippfeed → Settings → Domains & Routes → Add custom domain), then set `APP_URL` to `https://drippfeed.com` and redeploy.

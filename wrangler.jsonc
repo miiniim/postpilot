@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "postpilot",
+  "name": "drippfeed",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -9,9 +9,9 @@
     "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/m/*", "/u/*", "/oauth/*", "/legal/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "postpilot", "database_id": "REPLACE_WITH_D1_ID", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "drippfeed", "database_id": "REPLACE_WITH_D1_ID", "migrations_dir": "migrations" }
   ],
-  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "postpilot-media" }],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "drippfeed-media" }],
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "APP_URL": "http://localhost:5173",

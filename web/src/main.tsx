@@ -38,7 +38,7 @@ function App() {
   return (
     <div class="app">
       <nav class="side">
-        <div class="logo">PostPilot</div>
+        <div class="logo">Drippfeed</div>
         <button class="primary block" onClick={() => setOpen({ defaults: { brand_id: brandFilter || undefined } })} title="New post (N)"><Icon.plus /> New post</button>
         <a href="/" class={path === "/" ? "on" : ""} onClick={link}><Icon.inbox /> Approve {pending > 0 && <span class="badge">{pending}</span>}</a>
         <a href="/calendar" class={path === "/calendar" ? "on" : ""} onClick={link}><Icon.cal /> Calendar {failed > 0 && <span class="badge red">{failed}</span>}</a>
@@ -261,7 +261,7 @@ function Auth() {
   return (
     <div class="auth">
       <form onSubmit={submit}>
-        <div class="logo big">PostPilot</div>
+        <div class="logo big">Drippfeed</div>
         <input type="email" placeholder="Email" value={email} onInput={(e) => setEmail(e.currentTarget.value)} autoFocus required />
         <input type="password" placeholder="Password (8+ characters)" value={pw} onInput={(e) => setPw(e.currentTarget.value)} required minLength={8} />
         {err && <p class="error-text small">{err}</p>}

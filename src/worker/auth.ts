@@ -4,7 +4,7 @@ import type { Ctx, Env, HonoEnv } from "./env";
 import { hashPassword, verifyPassword } from "./crypto";
 import { HttpError, id, now, sha256, token } from "./util";
 
-const COOKIE = "pp_s";
+const COOKIE = "df_s";
 const SESSION_TTL = 1000 * 60 * 60 * 24 * 60; // 60 days
 
 export async function signup(env: Env, email: string, password: string, name?: string) {
@@ -59,7 +59,7 @@ async function workspaceFor(env: Env, userId: string) {
 export async function resolve(c: Context<HonoEnv>, pathToken?: string): Promise<Ctx | null> {
   const env = c.env;
   const bearer = c.req.header("authorization")?.replace(/^Bearer\s+/i, "") || pathToken;
-  if (bearer?.startsWith("pp_")) {
+  if (bearer?.startsWith("df_")) {
     const h = await sha256(bearer);
     const t = await env.DB.prepare("SELECT id, user_id, workspace_id, last_used_at FROM api_tokens WHERE token_hash = ?").bind(h).first<{ id: string; user_id: string; workspace_id: string; last_used_at: number | null }>();
     if (!t) return null;
@@ -84,7 +84,7 @@ export async function requireAuth(c: Context<HonoEnv>, next: Next) {
 }
 
 export async function createApiToken(env: Env, ctx: Ctx, name: string) {
-  const raw = `pp_${token(24)}`;
+  const raw = `df_${token(24)}`;
   const tid = id();
   await env.DB.prepare("INSERT INTO api_tokens (id, workspace_id, user_id, name, token_hash, prefix, created_at) VALUES (?,?,?,?,?,?,?)")
     .bind(tid, ctx.workspaceId, ctx.userId, name, await sha256(raw), raw.slice(0, 7), now()).run();

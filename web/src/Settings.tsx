@@ -123,7 +123,7 @@ export function Settings() {
           <label class="small muted">Connector URL (claude.ai → Settings → Connectors → Add custom connector)</label>
           <div class="row"><code>{fresh.mcp_url}</code><button onClick={() => copy(fresh.mcp_url)}>Copy</button></div>
           <label class="small muted">Claude Code</label>
-          <div class="row"><code>claude mcp add --transport http postpilot {fresh.mcp_url}</code><button onClick={() => copy(`claude mcp add --transport http postpilot ${fresh.mcp_url}`)}>Copy</button></div>
+          <div class="row"><code>claude mcp add --transport http drippfeed {fresh.mcp_url}</code><button onClick={() => copy(`claude mcp add --transport http drippfeed ${fresh.mcp_url}`)}>Copy</button></div>
         </div>
       )}
       <div class="list">

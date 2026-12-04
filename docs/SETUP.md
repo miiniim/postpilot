@@ -7,12 +7,12 @@ npx wrangler login        # opens your browser, sign in / create a free Cloudfla
 ./scripts/setup.sh        # creates the database + media bucket, deploys, sets the encryption key
 ```
 
-Copy the `https://postpilot.<you>.workers.dev` URL it prints, put it in `wrangler.jsonc` as `APP_URL`, then `npm run deploy`. Open the URL and create your account (the first account is the owner; signups stay closed after that).
+Copy the `https://drippfeed.<you>.workers.dev` URL it prints, put it in `wrangler.jsonc` as `APP_URL`, then `npm run deploy`. Open the URL and create your account (the first account is the owner; signups stay closed after that).
 
 ## 2. Create the Meta app (Instagram + Facebook)
 
 1. Go to <https://developers.facebook.com/apps> → **Create app**.
-2. Use case: **Other** → app type **Business**. Name it PostPilot.
+2. Use case: **Other** → app type **Business**. Name it Drippfeed.
 3. In the app dashboard, add the product **Facebook Login for Business**. Under its *Settings*, add this to **Valid OAuth Redirect URIs**: `https://<APP_URL>/oauth/meta/callback`
 4. Add the product **Instagram** → *API setup with Facebook login*.
 5. **App settings → Basic**: set Privacy Policy URL `https://<APP_URL>/legal/privacy`, Terms URL `https://<APP_URL>/legal/terms`, User data deletion → Data deletion callback URL `https://<APP_URL>/legal/data-deletion`. Copy the **App ID** and **App Secret**.
@@ -38,7 +38,7 @@ In the app: **Brands & accounts** → add your brands → **Connect Instagram + 
 
 ## 5. Connect Claude
 
-**Claude & settings → Create Claude connection**, then add the URL as a custom connector in claude.ai (Settings → Connectors) or `claude mcp add --transport http postpilot <url>` in Claude Code.
+**Claude & settings → Create Claude connection**, then add the URL as a custom connector in claude.ai (Settings → Connectors) or `claude mcp add --transport http drippfeed <url>` in Claude Code.
 
 ## Going public later (SaaS)
 
