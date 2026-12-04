@@ -2,6 +2,10 @@
 
 ## 1. Deploy to Cloudflare (free)
 
+**From GitHub (recommended):** Cloudflare dashboard → Workers & Pages → Create → Import a repository → this repo. Build command `npm run build`, deploy command `./scripts/ci-deploy.sh`. Every push to `main` redeploys.
+
+**Or from a terminal:**
+
 ```bash
 npx wrangler login        # opens your browser, sign in / create a free Cloudflare account
 ./scripts/setup.sh        # creates the database + media bucket, deploys, sets the encryption key

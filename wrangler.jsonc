@@ -9,12 +9,12 @@
     "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/m/*", "/u/*", "/oauth/*", "/legal/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "drippfeed", "database_id": "REPLACE_WITH_D1_ID", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "drippfeed", "database_id": "bddbe78e-17ab-4f75-8b5e-f242a53197fd", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "drippfeed-media" }],
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
-    "APP_URL": "http://localhost:5173",
+    "APP_URL": "https://drippfeed.com",
     "GRAPH_VERSION": "v24.0",
     "SIGNUPS_OPEN": "false",
     "META_APP_ID": "1164289856571130"
