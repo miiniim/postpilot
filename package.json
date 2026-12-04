@@ -18,6 +18,7 @@
     "@cloudflare/vite-plugin": "^1.72.0",
     "@cloudflare/workers-types": "^5.20261202.1",
     "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^24.19.4",
     "preact": "^11.2.0",
     "typescript": "^7.0.2",
     "vite": "^7.3.8",
